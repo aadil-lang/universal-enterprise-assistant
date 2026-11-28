@@ -467,12 +467,14 @@ All 10 evaluator test cases were executed against Archie's running `AgentWorkflo
 - **Cross-Document Synthesis Depth:** For broad questions spanning multiple documents (e.g., Q7), top-$k$ similarity retrieval selects the most semantically dense overview chunks rather than aggregating full tables across multiple files.
 - **Domain Disambiguation in Semantic Gaps:** When an enterprise policy document is missing entirely (e.g., general expense claims in Q10), dense retrieval may return a semantically adjacent sub-policy (ergonomic receipt submission) rather than flagging the complete absence of the document category.
 - **FastMCP Host Port Isolation:** In bare-metal development without Docker networks, FastMCP binds to `127.0.0.1:8001`, relying on HMAC signature verification rather than kernel-level network namespace isolation.
+- **HR Admin Request Approval & Ticket Routing:** While `hr_admin` accounts can ingest policy documents, perform cross-employee record lookups, and append text updates (`update_it_ticket`) to open IT tickets, there are currently no FastMCP tools or UI workflows for approving/rejecting pending leave or reimbursement requests or routing/assigning raised tickets to specific departments.
 
 ### 11.2 Future Roadmap
 1. **Hierarchical / Parent-Document Retrieval:** Implement small-to-big chunk retrieval where 200-character child chunks are matched and full 1,500-character parent sections are fed to the LLM for richer cross-document context.
 2. **Explicit Document Type Metadata Filtering:** Allow the Intent Router to classify inquiries into document sub-categories (`leave`, `it`, `expense`, `general`) and apply ChromaDB metadata filters (`where={"category": "expense"}`).
 3. **Hybrid Sparse-Dense Search (BM25 + Splade):** Combine keyword matching with dense embeddings to improve exact acronym and numerical policy lookups.
 4. **Structured Table Extraction:** Integrate `pdfplumber` or OCR pipelines for complex multi-column PDFs and scanned forms.
+5. **HR Admin Approval & Department Routing Workflows:** Add `hr_admin`-gated FastMCP tools and human-confirmed UI cards to approve/reject pending leave, reimbursement, and service requests, and to route/reassign raised tickets to target departments (e.g., IT Infrastructure, HR Operations, Facilities) with audit logging.
 
 ---
 
