@@ -27,11 +27,17 @@ const FEMALE_VOICE_KEYWORDS = [
   'girl',
 ];
 
+export const ARCHIE_NEURAL_VOICE_NAME = 'Archie Neural (en-IN-NeerjaNeural)';
+
 export class WebSpeechTTSProvider implements TTSProvider {
   private locale: string = 'en-IN';
   private selectedVoice: SpeechSynthesisVoice | null = null;
+  private useNeuralTTS: boolean = true;
   private currentUtteranceId: number = 0;
   private speaking: boolean = false;
+  private activeAudio: HTMLAudioElement | null = null;
+  private activeAudioUrl: string | null = null;
+  private activeAbortController: AbortController | null = null;
   public onVoicesChanged?: (voices: SpeechSynthesisVoice[]) => void;
 
   constructor(locale: string = 'en-IN') {
@@ -200,23 +206,27 @@ export class WebSpeechTTSProvider implements TTSProvider {
   }
 
   public setVoiceByName(name: string): boolean {
+    if (name === ARCHIE_NEURAL_VOICE_NAME) {
+      this.useNeuralTTS = true;
+      return true;
+    }
     const voices = this.getAvailableVoices();
     const found = voices.find((v) => v.name === name);
     if (found) {
+      this.useNeuralTTS = false;
       this.selectedVoice = found;
       return true;
     }
     return false;
   }
 
+  public isNeuralActive(): boolean {
+    return this.useNeuralTTS;
+  }
+
   public speak(text: string, callbacks?: TTSCallbacks): void {
     if (!text || !text.trim()) {
       callbacks?.onEnd?.();
-      return;
-    }
-
-    if (!this.isSupported()) {
-      callbacks?.onError?.('SpeechSynthesis is not supported in this browser.');
       return;
     }
 
@@ -226,8 +236,80 @@ export class WebSpeechTTSProvider implements TTSProvider {
     const utteranceId = ++this.currentUtteranceId;
     this.speaking = true;
 
+    if (this.useNeuralTTS && typeof window !== 'undefined' && typeof fetch === 'function' && typeof Audio !== 'undefined') {
+      this.speakNeuralTTS(text.trim(), utteranceId, callbacks);
+      return;
+    }
+
+    this.speakBrowserTTS(text.trim(), utteranceId, callbacks);
+  }
+
+  private async speakNeuralTTS(text: string, utteranceId: number, callbacks?: TTSCallbacks): Promise<void> {
+    const apiBase = (typeof process !== 'undefined' && process.env?.NEXT_PUBLIC_API_URL) || 'http://localhost:8000';
+    const controller = new AbortController();
+    this.activeAbortController = controller;
+
     try {
-      const utterance = new SpeechSynthesisUtterance(text.trim());
+      const res = await fetch(`${apiBase}/api/v1/voice/tts`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, voice: 'en-IN-NeerjaNeural', rate: '+10%' }),
+        signal: controller.signal,
+      });
+
+      if (this.currentUtteranceId !== utteranceId) return;
+      if (!res.ok) throw new Error(`TTS HTTP ${res.status}`);
+
+      const blob = await res.blob();
+      if (this.currentUtteranceId !== utteranceId) return;
+
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      this.activeAudio = audio;
+      this.activeAudioUrl = url;
+
+      let started = false;
+      audio.onplay = () => {
+        if (this.currentUtteranceId !== utteranceId) return;
+        started = true;
+        this.speaking = true;
+        callbacks?.onStart?.();
+      };
+      audio.onended = () => {
+        if (this.currentUtteranceId !== utteranceId) return;
+        this.cleanupAudio();
+        this.speaking = false;
+        callbacks?.onEnd?.();
+      };
+      audio.onerror = () => {
+        if (this.currentUtteranceId !== utteranceId) return;
+        this.cleanupAudio();
+        if (!started) {
+          this.speakBrowserTTS(text, utteranceId, callbacks);
+        } else {
+          this.speaking = false;
+          callbacks?.onError?.('Audio playback error.');
+        }
+      };
+
+      await audio.play();
+    } catch (err: any) {
+      if (err?.name === 'AbortError' || this.currentUtteranceId !== utteranceId) return;
+      this.cleanupAudio();
+      // Graceful fallback to browser SpeechSynthesis
+      this.speakBrowserTTS(text, utteranceId, callbacks);
+    }
+  }
+
+  private speakBrowserTTS(text: string, utteranceId: number, callbacks?: TTSCallbacks): void {
+    if (!this.isSupported()) {
+      this.speaking = false;
+      callbacks?.onError?.('SpeechSynthesis is not supported in this browser.');
+      return;
+    }
+
+    try {
+      const utterance = new SpeechSynthesisUtterance(text);
       const voice = this.getSelectedVoice();
       if (voice) {
         utterance.voice = voice;
@@ -262,9 +344,38 @@ export class WebSpeechTTSProvider implements TTSProvider {
     }
   }
 
+  private cleanupAudio(): void {
+    if (this.activeAbortController) {
+      try {
+        this.activeAbortController.abort();
+      } catch {
+        // Ignore
+      }
+      this.activeAbortController = null;
+    }
+    if (this.activeAudio) {
+      try {
+        this.activeAudio.pause();
+        this.activeAudio.src = '';
+      } catch {
+        // Ignore
+      }
+      this.activeAudio = null;
+    }
+    if (this.activeAudioUrl) {
+      try {
+        URL.revokeObjectURL(this.activeAudioUrl);
+      } catch {
+        // Ignore
+      }
+      this.activeAudioUrl = null;
+    }
+  }
+
   public stop(): void {
     this.currentUtteranceId++; // Invalidate stale callbacks
     this.speaking = false;
+    this.cleanupAudio();
 
     if (this.isSupported()) {
       try {
